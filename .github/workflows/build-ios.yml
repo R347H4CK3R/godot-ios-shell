@@ -1,0 +1,70 @@
+name: Godot iOS Shell unsigned iOS build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'game/**'
+      - '.github/workflows/build-ios.yml'
+permissions:
+  contents: read
+concurrency:
+  group: godot-ios-shell-ios-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  unsigned:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      GODOT_RELEASE: 4.7.2-stable
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install official matching Godot binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/$GODOT_RELEASE"
+          curl --fail --silent --show-error --location --retry 3 "$base/Godot_v${GODOT_RELEASE}_macos.universal.zip" -o "$RUNNER_TEMP/godot.zip"
+          curl --fail --silent --show-error --location --retry 3 "$base/Godot_v${GODOT_RELEASE}_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+          ditto -x -k "$RUNNER_TEMP/godot.zip" "$RUNNER_TEMP/editor"
+          unzip -q "$RUNNER_TEMP/templates.tpz" -d "$RUNNER_TEMP/export"
+          templates="$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable"
+          mkdir -p "$templates"
+          cp "$RUNNER_TEMP/export/templates/ios.zip" "$templates/ios.zip"
+          echo "GODOT=$RUNNER_TEMP/editor/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+      - name: Verify and generate Xcode project
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$GODOT" --version
+          "$GODOT" --headless --path game --editor --import --quit
+          mkdir -p "$PWD/build/ios"
+          "$GODOT" --headless --path game --export-release 'iOS Unsigned' "$PWD/build/ios/GodotShell.ipa"
+          test -d build/ios/GodotShell.xcodeproj
+      - name: Compile and package unsigned device IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project build/ios/GodotShell.xcodeproj -scheme GodotShell \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            ARCHS=arm64 IPHONEOS_DEPLOYMENT_TARGET=18.0 CONFIGURATION_BUILD_DIR="$PWD/build/products" \
+            CODE_SIGN_IDENTITY='' CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM='' build
+          app="$PWD/build/products/GodotShell.app"
+          test -s "$app/Info.plist"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          /usr/bin/lipo -verify_arch arm64 "$app/$executable"
+          /usr/bin/xcrun vtool -show-build "$app/$executable" | grep -E 'platform +IOS$'
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -d "$app/_CodeSignature"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" build/output
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/GodotShell.app"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/build/output/GodotShell-unsigned.ipa" Payload)
+          unzip -tq build/output/GodotShell-unsigned.ipa
+          shasum -a 256 build/output/GodotShell-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GodotShell-unsigned-IPA
+          path: build/output/GodotShell-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

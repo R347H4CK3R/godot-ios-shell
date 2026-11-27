@@ -1,0 +1,5 @@
+game/.godot/
+build/
+*.pck
+*.ipa
+.DS_Store

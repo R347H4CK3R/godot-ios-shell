@@ -58,8 +58,22 @@ jobs:
           app="$PWD/build/products/GodotShell.app"
           test -s "$app/Info.plist"
           executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
-          /usr/bin/lipo -verify_arch arm64 "$app/$executable"
-          /usr/bin/xcrun vtool -show-build "$app/$executable" | grep -E 'platform +IOS$'
+          /usr/bin/lipo "$app/$executable" -verify_arch arm64
+          /usr/bin/xcrun vtool -show-build "$app/$executable" | grep -E 'platform[[:space:]]+IOS[[:space:]]*
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -d "$app/_CodeSignature"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload" build/output
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/GodotShell.app"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/build/output/GodotShell-unsigned.ipa" Payload)
+          unzip -tq build/output/GodotShell-unsigned.ipa
+          shasum -a 256 build/output/GodotShell-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GodotShell-unsigned-IPA
+          path: build/output/GodotShell-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
           test ! -e "$app/embedded.mobileprovision"
           test ! -d "$app/_CodeSignature"
           mkdir -p "$RUNNER_TEMP/ipa/Payload" build/output
